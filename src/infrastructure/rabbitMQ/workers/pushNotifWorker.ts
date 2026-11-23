@@ -2,7 +2,10 @@ import Consumer from '../consumer';
 import amqp from 'amqplib';
 import config from '../../../config/rabbitMQ';
 import { DomainEvent } from '../../../domain/events/domainEvents';
-import { IdempotencyStoreService } from '../../../services/index';
+import {
+  IdempotencyStoreService,
+  IdempotencyScope
+} from '../../../services/index';
 // import NotificationIngestHandler from "@/handlers/notificationIngestHandler";
 import { RoutingKeys } from '../routingKeys';
 import { ChannelNames } from '../channelNames';
@@ -25,10 +28,12 @@ class PushNotifConusmer {
     channel: amqp.Channel
   ) {
     // checking for duplicate events at the inbound layer...
-    const check = await IdempotencyStoreService.getEvent(
-      parsedMsg.payload?.eventId
+    // TODO: once push sending exists, call markDone() on success and release() on failure.
+    const claimed = await IdempotencyStoreService.claim(
+      IdempotencyScope.PushSend,
+      parsedMsg.eventId
     );
-    if (check) {
+    if (!claimed) {
       channel.ack(rawMsg);
       return;
     }

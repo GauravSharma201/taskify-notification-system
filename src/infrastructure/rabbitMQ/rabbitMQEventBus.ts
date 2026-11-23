@@ -10,7 +10,9 @@ import amqp from 'amqplib';
 import config from '../../config/rabbitMQ';
 import { RoutingKeys } from './routingKeys';
 import logger from '../../utils/logger';
-import IdempotencyStoreService from '../../services/idempotencyStoreService';
+import IdempotencyStoreService, {
+  IdempotencyScope
+} from '../../services/idempotencyStoreService';
 import EmailConusmer from './workers/emailWorker';
 import PushNotifConusmer from './workers/pushNotifWorker';
 
@@ -46,15 +48,42 @@ class NotificationConusmer {
     rawMsg: amqp.Message,
     channel: amqp.Channel
   ) {
-    // checking for duplicate events at the inbound layer...
-    const check = await IdempotencyStoreService.getEvent(
-      parsedMsg.payload?.eventId
+    const eventId = parsedMsg?.eventId;
+    if (!eventId) {
+      logger.error('rejecting event without eventId', {
+        type: parsedMsg?.type
+      });
+      this.publishToDLQ(channel, parsedMsg);
+      channel.reject(rawMsg, false);
+      return;
+    }
+
+    // claim() is the duplicate check: only the first caller gets true.
+    const claimed = await IdempotencyStoreService.claim(
+      IdempotencyScope.NotifIngest,
+      eventId
     );
-    if (check) {
+    if (!claimed) {
+      logger.info('duplicate event, skipping', { eventId });
       channel.ack(rawMsg);
       return;
     }
+
     const consumeRes = await NotificationIngestHandler(parsedMsg, rawMsg);
+
+    // Release before any requeue, so the redelivered copy isn't seen as a duplicate.
+    if (consumeRes === ConsumeOutcome.Ack) {
+      await IdempotencyStoreService.markDone(
+        IdempotencyScope.NotifIngest,
+        eventId
+      );
+    } else {
+      await IdempotencyStoreService.release(
+        IdempotencyScope.NotifIngest,
+        eventId
+      );
+    }
+
     // we can handle the message acknowledgement here...
     switch (consumeRes) {
       case ConsumeOutcome.Ack:

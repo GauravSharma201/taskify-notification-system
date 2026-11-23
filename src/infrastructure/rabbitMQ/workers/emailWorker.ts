@@ -2,7 +2,10 @@ import Consumer from '../consumer';
 import amqp from 'amqplib';
 import config from '../../../config/rabbitMQ';
 import { DomainEvent } from '../../../domain/events/domainEvents';
-import { IdempotencyStoreService } from '../../../services/index';
+import {
+  IdempotencyStoreService,
+  IdempotencyScope
+} from '../../../services/index';
 import { EmailService } from '../../../services/index';
 import { RoutingKeys } from '../routingKeys';
 import { ChannelNames } from '../channelNames';
@@ -37,21 +40,46 @@ class EmailConusmer {
     rawMsg: amqp.Message,
     channel: amqp.Channel
   ) {
+    const eventId = parsedMsg?.eventId;
+    if (!eventId) {
+      logger.error('rejecting delivery message without eventId', {
+        type: parsedMsg?.type
+      });
+      this.publishToDLQ(channel, parsedMsg);
+      channel.reject(rawMsg, false);
+      return;
+    }
+
     try {
-      // checking for duplicate events at the inbound layer...
-      const check = await IdempotencyStoreService.getEvent(
-        parsedMsg.payload?.eventId
+      // claim() is the duplicate check: only the first caller gets true.
+      const claimed = await IdempotencyStoreService.claim(
+        IdempotencyScope.EmailSend,
+        eventId
       );
-      if (check) {
+      if (!claimed) {
+        logger.info('duplicate email delivery, skipping', { eventId });
         channel.ack(rawMsg);
         return;
-      }
+      } 
+
       const consumeRes = await this.EmailService.send(parsedMsg.payload);
+
+      // Release the claim on any failure, so a retry or DLQ replay can send it.
+      if (consumeRes.outcome === ConsumeOutcome.Ack) {
+        await IdempotencyStoreService.markDone(
+          IdempotencyScope.EmailSend,
+          eventId
+        );
+      } else {
+        await IdempotencyStoreService.release(
+          IdempotencyScope.EmailSend,
+          eventId
+        );
+      }
 
       // we can handle the message acknowledgement here...
       switch (consumeRes.outcome) {
         case ConsumeOutcome.Ack:
-          await IdempotencyStoreService.claim(parsedMsg.payload?.eventId);
           channel.ack(rawMsg);
           break;
 
@@ -73,6 +101,7 @@ class EmailConusmer {
           await this.consumer.cancel({
             channelName: ChannelNames.EmailNotificationConsumer
           });
+          channel.nack(rawMsg, false, true);
           // message stays nack, rabbitmq will re queue it.
           this.status = WorkerStatus.IDLE;
 
@@ -107,6 +136,11 @@ class EmailConusmer {
       }
     } catch (error) {
       // either idempotency store or email showed an error
+      logger.error('email worker failed to process message', {
+        eventId,
+        error: error instanceof Error ? error.message : error
+      });
+      await IdempotencyStoreService.release(IdempotencyScope.EmailSend, eventId);
       this.publishToDLQ(channel, parsedMsg);
       channel.reject(rawMsg, false);
     }
@@ -265,10 +299,9 @@ class EmailConusmer {
       }
     }
   }
-  private scheduleResume(reason: string) {
-    this.status = WorkerStatus.IN_PROGRESS;
+  private async scheduleResume(reason: string) {
     logger.info(`Resuming email consumer: ${reason}`);
-    this.consume().catch((err) => {
+    await this.consume().catch((err) => {
       logger.error('Resume failed:', err);
     });
   }

@@ -36,7 +36,7 @@ class NotificationService {
     // push to the email notification.
     logger.info('fetching email template, for user creation ==>');
     const template = await this.fetchEmailTemplate(
-      'user.account.creation.templates.hbs'
+      'user.account.creation.template.hbs'
     );
 
     const { name, email, verificationLink } = parsedMessage?.payload?.data;
@@ -67,6 +67,7 @@ class NotificationService {
     try {
       logger.info('publishing the email template to delivery exchange');
       await eventBus.notificationDeliveryPub.publish({
+        eventId: parsedMessage.eventId,
         type: 'email',
         payload: mailOptions,
         routingKey: RoutingKeys.emailNotifDeliveryRoute,

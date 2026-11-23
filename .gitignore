@@ -93,3 +93,6 @@ Thumbs.db
 
 # Docker
 .dockerignore
+
+# client-secrets
+client_secret*

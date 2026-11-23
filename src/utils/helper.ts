@@ -30,8 +30,8 @@ export function parseDurationToMillis(input: string): number {
       throw new Error(`Unsupported unit: ${unit}`);
   }
 
-  const offsetMillis: number = value * multiplier;
-  return Date.now() + offsetMillis;
+  // Returns a duration (not a timestamp) — used as RabbitMQ x-message-ttl.
+  return value * multiplier;
 }
 
 export function parseDurationToSeconds(input: string): number {
@@ -68,6 +68,18 @@ export function parseDurationToSeconds(input: string): number {
 
   return value * multiplier;
 }
+
+/**
+ * Redis key for today's (UTC) send count, e.g. 'email:gmail:daily_count:2026-11-23'.
+ * A new day gets a new key, so the count starts at 0 without a reset job.
+ * The rate limiter (check) and the email service (increment) must both use this.
+ */
+export function dailyCountKey(providerKey: string, date = new Date()): string {
+  return `${providerKey}:daily_count:${date.toISOString().slice(0, 10)}`;
+}
+
+// Long enough to outlive the day it counts; old keys then clean themselves up.
+export const DAILY_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60;
 
 export function getNextUtcMidnight(): Date {
   const now = new Date();

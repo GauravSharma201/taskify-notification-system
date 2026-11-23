@@ -2,7 +2,14 @@
 // import UserService from './userService';
 // import TokenStoreService from './tokenService';
 import NotificationService from './notificationService';
-import IdempotencyStoreService from './idempotencyStoreService';
+import IdempotencyStoreService, {
+  IdempotencyScope
+} from './idempotencyStoreService';
 import EmailService from './mail/sendEmailService';
 
-export { NotificationService, IdempotencyStoreService, EmailService };
+export {
+  NotificationService,
+  IdempotencyStoreService,
+  IdempotencyScope,
+  EmailService
+};

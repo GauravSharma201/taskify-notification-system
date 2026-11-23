@@ -4,6 +4,20 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+function readDelayFactorMin(envName: string, fallback: number): number {
+  const parsed = parseInt(process.env[envName] ?? '', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const emailRetryFactorMin = readDelayFactorMin(
+  'RABBITMQ_EMAIL_RETRY_DELAY_FACTOR_MIN',
+  5
+);
+const pushRetryFactorMin = readDelayFactorMin(
+  'RABBITMQ_PUSH_RETRY_DELAY_FACTOR_MIN',
+  2
+);
+
 export default {
   connection: {
     protocol: process.env['RABBITMQ_PROTOCOL'] || 'amqp',
@@ -105,7 +119,7 @@ export default {
         autodelete: false,
         arguments: {
           'x-message-ttl': parseDurationToMillis(
-            `${process.env['RABBITMQ_EMAIL_RETRY_DELAY_FACTOR_MIN'] ?? 5}m`
+            `${emailRetryFactorMin}m`
           ),
           'x-dead-letter-exchange':
             process.env['RABBITMQ_DELIVERY_EXCHANGE'] || 'delivery_exchange',
@@ -120,7 +134,7 @@ export default {
         autodelete: false,
         arguments: {
           'x-message-ttl': parseDurationToMillis(
-            `${(Number(process.env['RABBITMQ_EMAIL_RETRY_DELAY_FACTOR_MIN']) ?? 5) * 3}m`
+            `${emailRetryFactorMin * 3}m`
           ),
           'x-dead-letter-exchange':
             process.env['RABBITMQ_DELIVERY_EXCHANGE'] || 'delivery_exchange',
@@ -135,7 +149,7 @@ export default {
         autodelete: false,
         arguments: {
           'x-message-ttl': parseDurationToMillis(
-            `${(Number(process.env['RABBITMQ_EMAIL_RETRY_DELAY_FACTOR_MIN']) ?? 5) * 12}m`
+            `${emailRetryFactorMin * 12}m`
           ),
           'x-dead-letter-exchange':
             process.env['RABBITMQ_DELIVERY_EXCHANGE'] || 'delivery_exchange',
@@ -166,7 +180,7 @@ export default {
         autodelete: false,
         arguments: {
           'x-message-ttl': parseDurationToMillis(
-            `${process.env['RABBITMQ_PUSH_RETRY_DELAY_FACTOR_MIN'] ?? 2}m`
+            `${pushRetryFactorMin}m`
           ),
           'x-dead-letter-exchange':
             process.env['RABBITMQ_DELIVERY_EXCHANGE'] || 'delivery_exchange',
@@ -181,7 +195,7 @@ export default {
         autodelete: false,
         arguments: {
           'x-message-ttl': parseDurationToMillis(
-            `${(Number(process.env['RABBITMQ_PUSH_RETRY_DELAY_FACTOR_MIN']) ?? 2) * 2}m`
+            `${pushRetryFactorMin * 2}m`
           ),
           'x-dead-letter-exchange':
             process.env['RABBITMQ_DELIVERY_EXCHANGE'] || 'delivery_exchange',
@@ -196,7 +210,7 @@ export default {
         autodelete: false,
         arguments: {
           'x-message-ttl': parseDurationToMillis(
-            `${(Number(process.env['RABBITMQ_PUSH_RETRY_DELAY_FACTOR_MIN']) ?? 2) * 3}m`
+            `${pushRetryFactorMin * 3}m`
           ),
           'x-dead-letter-exchange':
             process.env['RABBITMQ_DELIVERY_EXCHANGE'] || 'delivery_exchange',

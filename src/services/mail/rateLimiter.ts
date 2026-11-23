@@ -1,6 +1,7 @@
 import { IRateLimiter } from '../../types/rateLimiter';
 import logger from '../../utils/logger';
 import redisClient from '../../config/redis';
+import { dailyCountKey } from '../../utils/helper';
 
 export class LeakyBucketRateLimiter implements IRateLimiter {
   constructor() {
@@ -13,8 +14,8 @@ export class LeakyBucketRateLimiter implements IRateLimiter {
     try {
       // Lua script for atomic token bucket operation
       const luaScript = `
-        -- KEYS[1] = 'gmail_last_processed'
-        -- KEYS[2] = 'gmail_daily_counter'
+        -- KEYS[1] = 'email:gmail:last_processed'
+        -- KEYS[2] = 'email:gmail:daily_count:<YYYY-MM-DD>' (today, UTC)
         -- ARGV[1] = current_time_ms
         -- ARGV[2] = interval_ms
         -- ARGV[3] = max_daily_limit
@@ -33,11 +34,8 @@ export class LeakyBucketRateLimiter implements IRateLimiter {
 
         -- 3. Update both values
         redis.call('SET', KEYS[1], target_time)
-        -- can't increament daily count here before even sending mail
-        -- redis.call('INCR', KEYS[2])
-
-        -- Optional: Set daily counter to expire at the end of the day
-        -- (Or handle expiration via your Node.js initialization)
+        -- The daily count is incremented by EmailService after a successful send,
+        -- not here. Its key is per UTC day, so it resets on its own.
 
         return target_time
       `;
@@ -50,7 +48,7 @@ export class LeakyBucketRateLimiter implements IRateLimiter {
       const targetTime = (await redisClient.eval(
         luaScript,
         {
-          keys: [`${key}:last_processed`, `${key}:daily_count`],
+          keys: [`${key}:last_processed`, dailyCountKey(key)],
           arguments: [`${now}`, '1000', max_daily_limit]
         }
         // 2, 'last_processed', 'daily_count', Date.now(), 1000, 2000

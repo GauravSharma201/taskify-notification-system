@@ -67,14 +67,15 @@ Throw `NonRetriableNotificationError` for bad payloads and missing templates, an
 
 ## Idempotency
 
-`IdempotencyStoreService` stores `notif_ingest_event_id:<eventId>` in Redis with `SET NX` and a 1-hour TTL. `claim()` returns `true` only for the first caller. `getEvent()` only checks whether the key exists.
+The backend sets `eventId` at the top level of every message (`backend/src/infrastructure/rabbitMQ/rabbitMQEventBus.ts:16`). Read it as `parsedMsg.eventId`, never `parsedMsg.payload?.eventId`. `userCreated` copies it into the delivery message, so the email worker sees the same ID.
 
-BROKEN, so don't copy the current call sites:
-- The consumers read `parsedMsg.payload?.eventId`, but the backend puts `eventId` at the top level of the message (`backend/src/infrastructure/rabbitMQ/rabbitMQEventBus.ts:16`). The value is always `undefined`.
-- Ingest calls `getEvent()` but never `claim()`, so it has no duplicate protection.
-- Delivery messages carry no `eventId`. Once the email worker runs, its first successful send claims `notif_ingest_event_id:undefined`, and every other email for the next hour is acked without being sent (`emailWorker.ts:43,54`).
+`IdempotencyStoreService` keys are `idempotency:<scope>:<eventId>`, with one `IdempotencyScope` per stage (`notif_ingest`, `email_send`, `push_send`), so one stage finishing never makes the next one skip the event. Per message:
 
-Check-then-claim also isn't atomic. Use the `claim()` result as the check.
+1. No `eventId`: send to the stage's DLQ.
+2. `claim(scope, id)`: `SET NX` with value `processing` and a 5-minute TTL. `false` means duplicate: ack and stop. `claim()` is the check; there is no separate lookup.
+3. On `Ack`: `markDone()` sets `done` with a 1-hour TTL. On any other outcome: `release()` deletes the key *before* requeueing, so the retry isn't dropped as a duplicate.
+
+`claim()` throws if Redis is down (fail closed). `markDone()` and `release()` only log, since a stuck claim expires after 5 minutes.
 
 ## Mail
 
