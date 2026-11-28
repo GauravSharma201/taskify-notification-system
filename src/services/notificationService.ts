@@ -31,6 +31,36 @@ class NotificationService {
     }
   }
 
+  /**
+   * Publishes a rendered email to the delivery exchange for the email worker.
+   * `expiresAt` (ISO) makes the worker drop the message once that time passes.
+   */
+  private static async publishEmail(
+    eventId: string,
+    mailOptions: { to: string; subject: string; html: string },
+    expiresAt?: string
+  ) {
+    try {
+      logger.info('publishing the email to delivery exchange', { eventId });
+      await eventBus.notificationDeliveryPub.publish({
+        eventId,
+        type: 'email',
+        payload: mailOptions,
+        routingKey: RoutingKeys.emailNotifDeliveryRoute,
+        timestamp: new Date(),
+        ...(expiresAt ? { expiresAt } : {})
+      });
+    } catch (error) {
+      logger.error('error publishing email for delivery', {
+        eventId,
+        error: error instanceof Error ? error.message : error
+      });
+      throw new RetriableNotificationError(
+        'Error publishing the mesasge for delivery'
+      );
+    }
+  }
+
   static async userCreated(parsedMessage: DomainEvent) {
     // select template for user created.
     // push to the email notification.
@@ -39,7 +69,8 @@ class NotificationService {
       'user.account.creation.template.hbs'
     );
 
-    const { name, email, verificationLink } = parsedMessage?.payload?.data;
+    const { name, email, verificationLink } =
+      parsedMessage?.payload?.data ?? {};
     if (!email || !verificationLink) {
       logger.error(
         'invalid payload, missing details like: email or verification link'
@@ -64,21 +95,59 @@ class NotificationService {
       html: html
     };
 
-    try {
-      logger.info('publishing the email template to delivery exchange');
-      await eventBus.notificationDeliveryPub.publish({
-        eventId: parsedMessage.eventId,
-        type: 'email',
-        payload: mailOptions,
-        routingKey: RoutingKeys.emailNotifDeliveryRoute,
-        timestamp: new Date()
-      });
-    } catch (error) {
-      logger.error('error publishing user.created event: ', error);
-      throw new RetriableNotificationError(
-        'Error publishing the mesasge for delivery'
+    await this.publishEmail(parsedMessage.eventId, mailOptions);
+  }
+
+  static async forgotPassword(parsedMessage: DomainEvent) {
+    const eventId = parsedMessage?.eventId;
+    // Never log the payload here: it holds a live password-reset link.
+    const { name, email, resetLink, expiresAt, expiresInMinutes } =
+      parsedMessage?.payload?.data ?? {};
+
+    if (!email || !resetLink || !expiresAt) {
+      logger.error(
+        'invalid forgot-password payload, missing email, resetLink or expiresAt',
+        { eventId }
+      );
+      throw new NonRetriableNotificationError(
+        'Invalid DomainEvent payload: missing email, resetLink or expiresAt'
       );
     }
+
+    const expiresAtMs = Date.parse(expiresAt);
+    if (Number.isNaN(expiresAtMs)) {
+      logger.error('invalid forgot-password payload, bad expiresAt', {
+        eventId
+      });
+      throw new NonRetriableNotificationError(
+        'Invalid DomainEvent payload: expiresAt is not a valid date'
+      );
+    }
+    if (expiresAtMs <= Date.now()) {
+      // The link no longer works, so an email would only confuse the user.
+      logger.warn('reset link already expired, skipping email', { eventId });
+      return;
+    }
+
+    logger.info('fetching email template, for password reset', { eventId });
+    const template = await this.fetchEmailTemplate(
+      'user.password.reset.template.hbs'
+    );
+
+    const appName = process.env['APP_NAME'] || 'Taskify';
+    const html = template({
+      firstName: name || 'User',
+      appName,
+      resetLink,
+      expiresInMinutes: expiresInMinutes ?? 30,
+      year: new Date().getFullYear()
+    });
+
+    await this.publishEmail(
+      eventId,
+      { to: email, subject: `Reset your ${appName} password`, html },
+      expiresAt
+    );
   }
 }
 

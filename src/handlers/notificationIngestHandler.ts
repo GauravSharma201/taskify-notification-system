@@ -16,9 +16,7 @@ const NotificationIngestHandler = async (
         return ConsumeOutcome.Ack;
 
       case EventTypes.forgotPassword:
-        logger.info('catching user forgot password event ==>', parsedMessage);
-        // select template for Forgot password.
-        // push to the email notification.
+        await NotificationService.forgotPassword(parsedMessage);
         return ConsumeOutcome.Ack;
 
       case EventTypes.emailVerification:

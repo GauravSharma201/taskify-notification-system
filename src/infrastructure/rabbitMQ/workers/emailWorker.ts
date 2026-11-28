@@ -50,6 +50,14 @@ class EmailConusmer {
       return;
     }
 
+    // Time-limited emails (e.g. password reset) are useless once their link
+    // expires, which can happen while they wait in a retry queue or a pause.
+    if (parsedMsg.expiresAt && Date.parse(parsedMsg.expiresAt) <= Date.now()) {
+      logger.warn('dropping expired email delivery', { eventId });
+      channel.ack(rawMsg);
+      return;
+    }
+
     try {
       // claim() is the duplicate check: only the first caller gets true.
       const claimed = await IdempotencyStoreService.claim(
