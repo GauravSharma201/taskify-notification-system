@@ -130,9 +130,10 @@ class Consumer {
               parsedContent = content;
             }
 
-            logger.debug(
-              `Received message from queue '${this.queueName}': ${content}`
-            );
+            // Don't log the body: it can hold reset links and rendered emails.
+            logger.debug(`Received message from queue '${this.queueName}'`, {
+              eventId: parsedContent?.eventId
+            });
 
             // Process message with handler
             await messageHandler(parsedContent, msg, channel);

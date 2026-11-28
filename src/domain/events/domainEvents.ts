@@ -5,4 +5,5 @@ export interface DomainEvent<T = any> {
   payload: T; // event-specific data
   routingKey: string; // RabbitMQ routing key
   timestamp: Date; // optional, for auditing
+  expiresAt?: string; // ISO; delivery workers drop the message after this
 }
